@@ -1,0 +1,940 @@
+<!DOCTYPE html> 
+ <html lang="ja"> 
+ <head> 
+ <meta charset="UTF-8"> 
+ <meta name="viewport" content="width=device-width, initial-scale=1.0, 
+ maximum-scale=1.0, user-scalable=no"> 
+ <title>AI  筆算ドリル  - タブレット横画面版   </title> 
+ <script src="vendor/tesseract.min.js"></script>
+<script>
+// 公開版: Tesseract の worker/core/lang をローカル vendor/ から読む。
+// CDN版 index.html との違いはこの読み込み方法だけで、採点ロジック・修正4点は同一。
+// 学校のネットワークで jsdelivr が届かなくても動く。
+(function () {
+  const orig = Tesseract.createWorker.bind(Tesseract);
+  Tesseract.createWorker = function (...args) {
+    return orig(args[0] || 'eng', 1, {
+      workerPath: 'vendor/worker.min.js',
+      corePath: 'vendor/core',
+      langPath: 'vendor/lang',
+      cacheMethod: 'none',
+      logger: () => {},
+    });
+  };
+})();
+</script> 
+ <style> 
+ * { 
+ box-sizing: border-box; 
+ user-select: none; 
+ -webkit-user-select: none; 
+ } 
+ body { 
+ margin: 0; 
+ padding: 0; 
+ height: 100vh; 
+ width: 100vw; 
+ overflow: hidden; 
+ font-family: 'Hiragino Maru Gothic ProN', 'BIZ UDPGothic', 'Comic Sans MS', 
+ sans-serif; 
+ background: linear-gradient(135deg, #e0f7fa 0%, #f0f8ff 100%); 
+ touch-action: none; 
+ } 
+ /* 縦画面で開かれたときの案内オーバーレイ  */ 
+ #rotate-warning { 
+ display: none; 
+ position: fixed; 
+ inset: 0; 
+ background: rgba(44, 62, 80, 0.95); 
+ color: white; 
+ z-index: 9999; 
+ flex-direction: column; 
+ align-items: center; 
+ justify-content: center; 
+ text-align: center; 
+ padding: 20px; 
+ font-size: 24px; 
+ font-weight: bold; 
+ } 
+ @media screen and (orientation: portrait) { 
+ #rotate-warning { display: flex; } 
+ } 
+ #app-container { 
+ width: 100%; 
+ height: 100%; 
+ max-width: 1200px; 
+ margin: 0 auto; 
+ padding: 12px 20px; 
+ display: flex; 
+ flex-direction: column; 
+ } 
+ header { 
+ display: flex; 
+ justify-content: space-between; 
+ align-items: center; 
+ height: 48px; 
+ flex-shrink: 0; 
+ margin-bottom: 8px; 
+ } 
+ h1 { 
+ color: #ff6b6b; 
+ font-size: 26px; 
+ margin: 0; 
+ text-shadow: 1px 1px 0 #fff; 
+ } 
+ .header-badges { 
+ display: flex; 
+ align-items: center; 
+ gap: 12px; 
+ } 
+ #ai-status-badge { 
+ background: #fff3cd; 
+ color: #856404; 
+ padding: 6px 14px; 
+ border-radius: 20px; 
+ font-size: 14px; 
+ font-weight: bold; 
+ border: 2px solid #ffeeba; 
+ } 
+ #ai-status-badge.ready { 
+ background: #d4edda; 
+ color: #155724; 
+ border-color: #c3e6cb; 
+ } 
+ #sound-toggle { 
+ background: white; 
+ border: 2px solid #ddd; 
+ border-radius: 20px; 
+ padding: 6px 14px; 
+ font-size: 16px; 
+ font-weight: bold; 
+ cursor: pointer; 
+ color: #333; 
+ } 
+ /* --- スタート画面  --- */ 
+ #start-screen { 
+ display: flex; 
+ flex-direction: column; 
+ align-items: center; 
+ justify-content: center; 
+ background: white; 
+ border-radius: 24px; 
+ box-shadow: 0 8px 24px rgba(0,0,0,0.08); 
+ flex-grow: 1; 
+ padding: 24px; 
+ gap: 24px; 
+ } 
+ .mode-cards { 
+ display: flex; 
+ gap: 24px; 
+ width: 100%; 
+ max-width: 1060px; 
+ justify-content: center; 
+ } 
+ .mode-btn { 
+ flex: 1; 
+ padding: 28px 20px; 
+ font-size: 26px; 
+ font-weight: bold; 
+ color: white; 
+ border: none; 
+ border-radius: 20px; 
+ cursor: pointer; 
+ box-shadow: 0 8px 0 rgba(0,0,0,0.15); 
+ transition: transform 0.1s; 
+ } 
+ .mode-btn:active { 
+ transform: translateY(4px); 
+ box-shadow: 0 4px 0 rgba(0,0,0,0.15); 
+ } 
+ .mode-btn.btn-2digit { background-color: #4ecdc4; } 
+ .mode-btn.btn-3digit { background-color: #ff9f43; } 
+ .mode-btn.btn-mix { background-color: #a29bfe; } 
+ .mode-example { 
+ display: block; 
+ font-size: 18px; 
+ font-weight: normal; 
+ margin-top: 10px; 
+ background: rgba(255,255,255,0.2); 
+ padding: 6px 12px; 
+ border-radius: 12px; 
+ } 
+ /* --- ゲーム画面   （横画面   2  カラム）  --- */ 
+ #game-screen { 
+ display: none; 
+ flex-direction: row; 
+ gap: 20px; 
+ flex-grow: 1; 
+ height: calc(100% - 56px); 
+ } 
+ .board-section { 
+ flex: 1.35; 
+ background: white; 
+ border-radius: 24px; 
+ box-shadow: 0 6px 18px rgba(0,0,0,0.08); 
+ display: flex; 
+ flex-direction: column; 
+ align-items: center; 
+ justify-content: center; 
+ padding: 16px; 
+ position: relative; 
+ } 
+ .board-hint { 
+ position: absolute; 
+ top: 12px; 
+ left: 18px; 
+ font-size: 14px; 
+ color: #7f8c8d; 
+ background: #f8f9fa; 
+ padding: 4px 12px; 
+ border-radius: 12px; 
+ } 
+ .math-grid { 
+ display: grid; 
+ gap: 8px; 
+ align-items: center; 
+ justify-items: center; 
+ font-size: 62px; 
+ font-weight: bold; 
+ color: #2c3e50; 
+ } 
+ .grid-2digit { grid-template-columns: 50px 92px 24px 92px; } 
+ .grid-3digit { grid-template-columns: 50px 92px 24px 92px 24px 92px; } 
+ .line { 
+ border-bottom: 6px solid #2c3e50; 
+ width: 100%; 
+ height: 6px; 
+ margin: 4px 0; 
+ } 
+ .line-2digit { grid-column: 1 / 5; } 
+ .line-3digit { grid-column: 1 / 7; } 
+ canvas { 
+ background-color: #fffdf5; 
+ border: 3px dashed #ffd166; 
+ border-radius: 16px; 
+ touch-action: none; 
+ transition: border-color 0.2s, transform 0.1s; 
+ } 
+ canvas.recognizing { 
+ border-color: #a29bfe; 
+ border-style: solid; 
+ } 
+ .eraser-mode canvas { 
+ cursor: pointer; 
+ border-color: #ff6b6b; 
+ background-color: #fff5f5; 
+ } 
+ .small-box { 
+ border-color: #ff9ff3; 
+ background-color: #fff9fe; 
+ transform: translateY(-14px); 
+ } 
+ /* 右カラム   ：   操作エリア  */ 
+ .control-section { 
+ flex: 1; 
+ display: flex; 
+ flex-direction: column; 
+ justify-content: space-between; 
+ gap: 12px; 
+ } 
+ .score-card { 
+ background: white; 
+ border-radius: 20px; 
+ padding: 12px 18px; 
+ box-shadow: 0 4px 12px rgba(0,0,0,0.06); 
+ display: flex; 
+ justify-content: space-between; 
+ align-items: center; 
+ } 
+ .stars-display { 
+ font-size: 24px; 
+ letter-spacing: 2px; 
+ } 
+ .streak-badge { 
+ background: #ff9f43; 
+ color: white; 
+ font-weight: bold; 
+ padding: 4px 12px; 
+ border-radius: 14px; 
+ font-size: 15px; 
+ } 
+ .message-box { 
+ background: white; 
+ border-radius: 20px; 
+ padding: 16px; 
+ box-shadow: 0 4px 12px rgba(0,0,0,0.06); 
+ flex-grow: 1; 
+ display: flex; 
+ align-items: center; 
+ justify-content: center; 
+ text-align: center; 
+ border: 3px solid #e0f2f1; 
+ } 
+ #status-msg { 
+ color: #2c3e50; 
+ font-weight: bold; 
+ font-size: 20px; 
+ line-height: 1.5; 
+ } 
+ .tool-group { 
+ display: flex; 
+ gap: 10px; 
+ background: #dfe6e9; 
+ padding: 6px; 
+ border-radius: 20px; 
+ } 
+ .tool-btn { 
+ flex: 1; 
+ padding: 12px 10px; 
+ font-size: 18px; 
+ font-weight: bold; 
+ color: #636e72; 
+ background: transparent; 
+ border: none; 
+ border-radius: 15px; 
+ cursor: pointer; 
+ transition: 0.2s; 
+ } 
+ .tool-btn.active { 
+ background: white; 
+ color: #2d3436; 
+ box-shadow: 0 3px 8px rgba(0,0,0,0.12); 
+ } 
+ .action-grid { 
+ display: grid; 
+ grid-template-columns: 1fr 1fr; 
+ gap: 10px; 
+ } 
+ .action-btn { 
+ padding: 16px 12px; 
+ font-size: 20px; 
+ font-weight: bold; 
+ color: white; 
+ border: none; 
+ border-radius: 18px; 
+ cursor: pointer; 
+ box-shadow: 0 5px 0 rgba(0,0,0,0.15); 
+ transition: transform 0.1s; 
+ } 
+ .action-btn:active { 
+ transform: translateY(3px); 
+ box-shadow: 0 2px 0 rgba(0,0,0,0.15); 
+ } 
+ .action-btn:disabled { 
+ background-color: #b2bec3 !important; 
+ box-shadow: none; 
+ } 
+ .btn-check { 
+ grid-column: 1 / 3; 
+ background-color: #1dd1a1; 
+ font-size: 24px; 
+ padding: 18px; 
+ } 
+ .btn-clear { background-color: #ff6b6b; } 
+ .btn-next { background-color: #a29bfe; } 
+ .btn-back { 
+ grid-column: 1 / 3; 
+ background-color: #8395a7; 
+ font-size: 16px; 
+ padding: 12px; 
+ } 
+ #confetti-canvas { 
+ position: fixed; 
+ inset: 0; 
+ pointer-events: none; 
+ z-index: 1000; 
+ background: transparent; 
+ border: none; 
+ } 
+ </style> 
+ </head> 
+ <body> 
+ <div id="rotate-warning"> 
+ <div style="font-size: 64px; margin-bottom: 16px;"> 📱🔄 </div> 
+ <div>  タブレットを横むきにしてつかってね！   </div> 
+ </div> 
+ <canvas id="confetti-canvas"></canvas> 
+ <div id="app-container"> 
+ <header> 
+ <h1> ✨  AI 筆算   （ひっさん）   ドリル  ✨ </h1> 
+ <div class="header-badges"> 
+ <div id="ai-status-badge"> 🤖  AI  じゅんびちゅう ...  </div> 
+ <button id="sound-toggle" onclick="toggleSound()"> 🔊  おと  ON</button> 
+ </div> 
+ </header> 
+ <div id="start-screen"> 
+ <h2 style="color: #2c3e50; font-size: 28px; margin: 0;">  どのレベルにちょうせんす  
+ る？   </h2> 
+ <div class="mode-cards"> 
+ <button class="mode-btn btn-2digit" onclick="startGame(2)"> 
+ 2  けた  × 1  けた  
+ <span class="mode-example">  れい   ：  24 × 3</span> 
+ </button> 
+ <button class="mode-btn btn-3digit" onclick="startGame(3)"> 
+ 3  けた  × 1  けた  
+ <span class="mode-example">  れい   ：  124 × 3</span> 
+ <button class="mode-btn btn-mix" onclick="startGame('mix')"> 
+ まぜまぜ（上級） 
+ <span class="mode-example">くり上がりがあるかは お楽しみ！</span> 
+ </button> 
+ </button> 
+ </div> 
+ </div> 
+ <div id="game-screen"> 
+ <div class="board-section" id="board-container"> 
+ <div class="board-hint"> 💡 ゆびやペンでマスにすうじをかいてね。なおすときはマスをタッチ／「1マスけす」だよ </div> 
+ <div id="math-grid-wrapper"></div> 
+ </div> 
+ <div class="control-section"> 
+ <div class="score-card"> 
+ <div class="stars-display" id="stars-display"> ☆☆☆☆☆ </div> 
+ <div class="streak-badge" id="streak-badge">0  もんれんぞく！   </div> 
+ </div> 
+ <div class="message-box"> 
+ <div id="status-msg">1  のくらいからじゅんばんにけいさんしよう！   </div> 
+ </div> 
+ <div class="tool-group"> 
+ <button id="btn-tool-pen" class="tool-btn active" onclick="setTool('pen')"> ✏  ペ  
+ ン   </button> 
+ <button id="btn-tool-eraser" class="tool-btn" onclick="setTool('eraser')"> 🧽  1  マ  
+ スけす   </button> 
+ </div> 
+ <div class="action-grid"> 
+ <button id="check-btn" class="action-btn btn-check" 
+ onclick="checkAnswer()"> ⭕  こたえあわせ   </button> 
+ <button class="action-btn btn-clear" onclick="clearAll()"> 🗑  ぜんぶ消す  
+ </button> 
+ <button class="action-btn btn-next" onclick="generateProblem()">  次の問題  
+ ➔ </button> 
+ <button class="action-btn btn-back" onclick="backToMenu()"> 🏠  レベルえらび  
+ にもどる   </button> 
+ </div> 
+ </div> 
+ </div> 
+ </div> 
+ <script> 
+ let currentMode = 2; 
+ let mixMode = false; 
+ let currentProblem = {}; 
+ let currentTool = 'pen'; 
+ let soundEnabled = true; 
+ let streakCount = 0; 
+ let totalStars = 0; 
+ let isSolvedCurrent = false; 
+ let ocrWorker = null; 
+ let isWorkerReady = false; 
+ let ocrFailed = false; 
+ async function initOCRWorker() {
+ const badge = document.getElementById('ai-status-badge');
+ for (let attempt = 1; attempt <= 2; attempt++) {
+ try {
+ badge.innerText = attempt === 1 ? '🤖 AIじゅんびちゅう...' : '🤖 AIをもういちど よみこみちゅう...';
+ if (typeof Tesseract === 'undefined') throw new Error('Tesseract.js not loaded');
+ ocrWorker = await Tesseract.createWorker('eng');
+ await ocrWorker.setParameters({
+ tessedit_char_whitelist: '0123456789B&S',
+ tessedit_pageseg_mode: '10'
+ });
+ isWorkerReady = true;
+ ocrFailed = false;
+ badge.innerText = '🤖 AIじゅんび OK！';
+ badge.classList.add('ready');
+ return;
+ } catch (e) {
+ console.error('OCR初期化エラー (試行' + attempt + '):', e);
+ if (attempt < 2) await new Promise(r => setTimeout(r, 1500));
+ }
+ }
+ ocrFailed = true;
+ badge.innerText = '⚠️ AIがよみこめなかったよ。Wi-Fiをかくにんして、ページをもういちどよみこんでね';
+ }
+ initOCRWorker(); 
+ const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); 
+ function playSound(type) { 
+ if (!soundEnabled) return; 
+ if (audioCtx.state === 'suspended') audioCtx.resume(); 
+ const now = audioCtx.currentTime; 
+ const osc = audioCtx.createOscillator(); 
+ const gain = audioCtx.createGain(); 
+ osc.connect(gain); 
+ gain.connect(audioCtx.destination); 
+ if (type === 'correct') { 
+ osc.type = 'sine'; 
+ osc.frequency.setValueAtTime(660, now); 
+ osc.frequency.setValueAtTime(880, now + 0.12); 
+ gain.gain.setValueAtTime(0.25, now); 
+ gain.gain.exponentialRampToValueAtTime(0.01, now + 0.45); 
+ osc.start(now); 
+ osc.stop(now + 0.45); 
+ } else if (type === 'hint') { 
+ osc.type = 'triangle'; 
+ osc.frequency.setValueAtTime(320, now); 
+ osc.frequency.linearRampToValueAtTime(240, now + 0.2); 
+ gain.gain.setValueAtTime(0.2, now); 
+ gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25); 
+ osc.start(now); 
+ osc.stop(now + 0.25); 
+ } else if (type === 'erase') { 
+ osc.type = 'sine'; 
+ osc.frequency.setValueAtTime(500, now); 
+ osc.frequency.exponentialRampToValueAtTime(150, now + 0.1); 
+ gain.gain.setValueAtTime(0.12, now); 
+ gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12); 
+ osc.start(now); 
+ osc.stop(now + 0.12); 
+ } else if (type === 'click') { 
+ osc.type = 'sine'; 
+ osc.frequency.setValueAtTime(520, now); 
+ gain.gain.setValueAtTime(0.1, now); 
+ gain.gain.exponentialRampToValueAtTime(0.01, now + 0.06); 
+ osc.start(now); 
+ osc.stop(now + 0.06); 
+ } 
+ } 
+ function toggleSound() { 
+ soundEnabled = !soundEnabled; 
+ document.getElementById('sound-toggle').innerText = soundEnabled ? ' 🔊  おと  ON' 
+ : ' 🔇  おと  OFF'; 
+ if (soundEnabled) playSound('click'); 
+ } 
+ function setTool(tool) { 
+ currentTool = tool; 
+ playSound('click'); 
+ document.getElementById('btn-tool-pen').classList.toggle('active', tool === 'pen'); 
+ document.getElementById('btn-tool-eraser').classList.toggle('active', tool === 
+ 'eraser'); 
+ const board = document.getElementById('board-container'); 
+ if (tool === 'eraser') board.classList.add('eraser-mode'); 
+ else board.classList.remove('eraser-mode'); 
+ } 
+ function startGame(mode) { 
+ playSound('click'); 
+ mixMode = (mode === 'mix'); 
+ currentMode = mixMode ? (Math.random() < 0.5 ? 2 : 3) : mode; 
+ document.getElementById('start-screen').style.display = 'none'; 
+ document.getElementById('game-screen').style.display = 'flex'; 
+ setTool('pen'); 
+ buildBoard(); 
+ generateProblem(); 
+ } 
+ function backToMenu() { 
+ playSound('click'); 
+ document.getElementById('game-screen').style.display = 'none'; 
+ document.getElementById('start-screen').style.display = 'flex'; 
+ } 
+ function buildBoard() { 
+ const wrapper = document.getElementById('math-grid-wrapper'); 
+ if (currentMode === 2) { 
+ wrapper.innerHTML = ` <div class="math-grid grid-2digit"> <div></div><div id="n-tens"></div><div></div><div id="n-ones"></div> <div>×</div><div></div><div></div><div id="n-mult"></div> <div class="line line-2digit"></div> <div></div> <div><canvas id="ans10" width="92" height="92"></canvas></div> <div><canvas id="carry10" class="small-box" width="48" height="48"></canvas></div> <div><canvas id="ans1" width="92" height="92"></canvas></div> </div>`; 
+ } else { 
+ wrapper.innerHTML = ` <div class="math-grid grid-3digit"> <div></div><div id="n-hund"></div><div></div><div id="n-tens"></div><div></div><div id="n-ones"></div> <div>×</div><div></div><div></div><div></div><div></div><div id="n-mult"></div> <div class="line line-3digit"></div> <div></div> <div><canvas id="ans100" width="92" height="92"></canvas></div> <div><canvas id="carry100" class="small-box" width="48" height="48"></canvas></div> <div><canvas id="ans10" width="92" height="92"></canvas></div> <div><canvas id="carry10" class="small-box" width="48" height="48"></canvas></div> <div><canvas id="ans1" width="92" height="92"></canvas></div> </div>`; 
+ } 
+ initAllCanvases(); 
+ } 
+ function clearSingleCanvas(canvas, withSound = false) { 
+ const ctx = canvas.getContext('2d'); 
+ ctx.clearRect(0, 0, canvas.width, canvas.height); 
+ ctx.fillStyle = canvas.classList.contains('small-box') ? '#fff9fe' : '#fffdf5'; 
+ ctx.fillRect(0, 0, canvas.width, canvas.height); 
+ delete canvas.dataset.textValue; 
+ canvas.strokes = []; // ペンの軌跡データをリセット  
+ canvas.classList.remove('recognizing'); 
+ clearTimeout(canvas.ocrTimer); 
+ if (withSound) playSound('erase'); 
+ } 
+ function initAllCanvases() { 
+ document.querySelectorAll('#math-grid-wrapper canvas').forEach(canvas => { 
+ clearSingleCanvas(canvas, false); 
+ let isDrawing = false; 
+ let activeStroke = []; 
+ const ctx = canvas.getContext('2d'); 
+ ctx.lineWidth = canvas.classList.contains('small-box') ? 3 : 4; 
+ ctx.lineCap = 'round'; 
+ ctx.lineJoin = 'round'; 
+ ctx.strokeStyle = '#1e272e'; 
+ const getPos = (e) => { 
+ const rect = canvas.getBoundingClientRect(); 
+ return { 
+ x: e.clientX - rect.left, 
+ y: e.clientY - rect.top 
+ }; 
+ }; 
+ canvas.addEventListener('pointerdown', (e) => { 
+ e.preventDefault(); 
+ if (currentTool === 'eraser') { 
+ clearSingleCanvas(canvas, true); 
+ return; 
+ } 
+ if (canvas.dataset.textValue) { 
+ clearSingleCanvas(canvas, false); 
+ } 
+ clearTimeout(canvas.ocrTimer); 
+ isDrawing = true; 
+ canvas.setPointerCapture(e.pointerId); 
+ const pos = getPos(e); 
+ activeStroke = [pos]; 
+ ctx.beginPath(); 
+ ctx.moveTo(pos.x, pos.y); 
+ ctx.lineTo(pos.x + 0.1, pos.y + 0.1); 
+ ctx.stroke(); 
+ }); 
+ canvas.addEventListener('pointermove', (e) => { 
+ if (!isDrawing) return; 
+ e.preventDefault(); 
+ const pos = getPos(e); 
+ activeStroke.push(pos); 
+ ctx.lineTo(pos.x, pos.y); 
+ ctx.stroke(); 
+ }); 
+ const endStroke = (e) => { 
+ if (!isDrawing) return; 
+ isDrawing = false; 
+ ctx.closePath(); 
+ if (activeStroke.length > 0) { 
+ canvas.strokes.push(activeStroke); 
+ activeStroke = []; 
+ } 
+ if (currentTool === 'pen') { 
+ clearTimeout(canvas.ocrTimer); 
+ canvas.ocrTimer = setTimeout(() => autoConvertCanvas(canvas), 1500); 
+ } 
+ }; 
+ canvas.addEventListener('pointerup', endStroke); 
+ canvas.addEventListener('pointercancel', endStroke); 
+ }); 
+ } 
+ function hasInk(canvas) { 
+ const ctx = canvas.getContext('2d'); 
+ const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height); 
+ for (let i = 0; i < imgData.data.length; i += 4) { 
+ if (imgData.data[i] < 150 && imgData.data[i+1] < 150) return true; 
+ } 
+ return false; 
+ } 
+ // 💡  2  つの線分が交差しているか判定する数学関数  
+ function segmentsIntersect(p1, p2, p3, p4) { 
+ const ccw = (a, b, c) => (c.y - a.y) * (b.x - a.x) > (b.y - a.y) * (c.x - a.x); 
+ return (ccw(p1, p3, p4) !== ccw(p2, p3, p4)) && (ccw(p1, p2, p3) !== ccw(p1, p2, 
+ p4)); 
+ } 
+ // 💡  ペンの軌跡   （書き順ルート）   から   「   8  」   をピンポイントで判定   （「   3  」   は絶対に弾く）
+ function isHandwrittenEight(strokes) { 
+ if (!strokes || strokes.length === 0) return false; 
+ let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity; 
+ strokes.forEach(s => s.forEach(p => { 
+ if (p.x < minX) minX = p.x; 
+ if (p.x > maxX) maxX = p.x; 
+ if (p.y < minY) minY = p.y; 
+ if (p.y > maxY) maxY = p.y; 
+ })); 
+ const bw = maxX - minX; 
+ const bh = maxY - minY; 
+ if (bw < 8 || bh < 14) return false; 
+ // パターン   1  ：   雪だるま型   （上下に   2  つの閉じた丸を書く   8  ）  
+ if (strokes.length === 2) { 
+ const stats = strokes.map(s => { 
+ let sx0 = Infinity, sx1 = -Infinity, sy0 = Infinity, sy1 = -Infinity; 
+ s.forEach(p => { 
+ if (p.x < sx0) sx0 = p.x; 
+ if (p.x > sx1) sx1 = p.x; 
+ if (p.y < sy0) sy0 = p.y; 
+ if (p.y > sy1) sy1 = p.y; 
+ }); 
+ const sw = sx1 - sx0; 
+ const sh = sy1 - sy0; 
+ const start = s[0]; 
+ const end = s[s.length - 1]; 
+ const endDist = Math.hypot(end.x - start.x, end.y - start.y); 
+ return { sw, sh, cy: (sy0 + sy1) / 2, endDist }; 
+ }); 
+ // 2  画とも   ⼗   分な幅‧   ⾼   さがあり、始点と終点が近く   （丸く閉じていて）、上下に  
+ 並んでいる  
+ const bothAreLoops = stats.every(st => 
+ st.sw >= bw * 0.45 && 
+ st.sh >= bh * 0.28 && 
+ st.endDist <= Math.max(st.sw, st.sh) * 0.65 
+ ); 
+ const verticallySeparated = Math.abs(stats[0].cy - stats[1].cy) >= bh * 0.28; 
+ if (bothAreLoops && verticallySeparated) { 
+ return true; 
+ } 
+ } 
+ // パターン   2  ：   ⼀   筆書きの   「   8  」  
+ if (strokes.length === 1) { 
+ const pts = strokes[0]; 
+ if (pts.length < 10) return false; 
+ // ①  真ん中付近で線が交差   （クロス）   しているか？  
+ for (let i = 0; i < pts.length - 1; i++) { 
+ for (let j = i + 4; j < pts.length - 1; j++) { 
+ if (segmentsIntersect(pts[i], pts[i + 1], pts[j], pts[j + 1])) { 
+ const ix = (pts[i].x + pts[i + 1].x) / 2; 
+ const iy = (pts[i].y + pts[i + 1].y) / 2; 
+ // 交差点が   ⾼   さの中央付近   （   20%  〜   80%  ）   にあれば確実に   「   8  」  
+ if (iy >= minY + bh * 0.2 && iy <= minY + bh * 0.8 && 
+ ix >= minX + bw * 0.15 && ix <= maxX - bw * 0.15) { 
+ return true; 
+ } 
+ } 
+ } 
+ } 
+ // ②  交差ギリギリ   ⼿   前でも、   ⼀   番下   （下   20%  ）   まで行ったあと上半分   （上   42%  ）まで大きく戻っていれば   「   8  」
+ let bottomIdx = -1; 
+ for (let i = 0; i < pts.length; i++) { 
+ if (pts[i].y >= minY + bh * 0.8) { 
+ bottomIdx = i; 
+ break; 
+ } 
+ } 
+ if (bottomIdx !== -1) { 
+ for (let j = bottomIdx + 1; j < pts.length; j++) { 
+ if (pts[j].y <= minY + bh * 0.42) { 
+ return true; 
+ } 
+ } 
+ } 
+ } 
+ return false; 
+ } 
+ async function runOCR(canvas) { 
+ // ①  まずペンの動き   （軌跡）   で   「   8  」   かどうかをチェック！  
+ if (isHandwrittenEight(canvas.strokes)) { 
+ return '8'; 
+ } 
+ if (!isWorkerReady || !ocrWorker) return ''; 
+ const padding = 24; 
+ const w = canvas.width + padding * 2; 
+ const h = canvas.height + padding * 2; 
+ const tempCanvas = document.createElement('canvas'); 
+ tempCanvas.width = w; 
+ tempCanvas.height = h; 
+ const tCtx = tempCanvas.getContext('2d'); 
+ tCtx.fillStyle = '#ffffff'; 
+ tCtx.fillRect(0, 0, w, h); 
+ tCtx.drawImage(canvas, padding, padding); 
+ // 背景のクリーム   ⾊   を真っ   ⽩   に、線を真っ黒に   2  値化  
+ const imgData = tCtx.getImageData(0, 0, w, h); 
+ for (let i = 0; i < imgData.data.length; i += 4) { 
+ if (imgData.data[i] < 160 && imgData.data[i + 1] < 160) { 
+ imgData.data[i] = 0; 
+ imgData.data[i + 1] = 0; 
+ imgData.data[i + 2] = 0; 
+ } else { 
+ imgData.data[i] = 255; 
+ imgData.data[i + 1] = 255; 
+ imgData.data[i + 2] = 255; 
+ } 
+ } 
+ tCtx.putImageData(imgData, 0, 0); 
+ const result = await ocrWorker.recognize(tempCanvas); 
+ let text = result.data.text.trim(); 
+ text = text.replace(/[B&]/g, '8').replace(/[S]/g, '5').replace(/\D/g, ''); 
+ return text; 
+ } 
+ async function autoConvertCanvas(canvas) { 
+ if (!hasInk(canvas) || canvas.dataset.textValue) return; 
+ canvas.classList.add('recognizing'); 
+ try { 
+ let text = await runOCR(canvas); 
+ if (text.length > 0) { 
+ text = text[0]; 
+ const ctx = canvas.getContext('2d'); 
+ ctx.fillStyle = canvas.classList.contains('small-box') ? '#fff9fe' : '#fffdf5'; 
+ ctx.fillRect(0, 0, canvas.width, canvas.height); 
+ ctx.fillStyle = '#2c3e50'; 
+ ctx.font = `bold ${Math.floor(canvas.height * 0.68)}px 'Hiragino Maru Gothic ProN', sans-serif`; 
+ ctx.textAlign = 'center'; 
+ ctx.textBaseline = 'middle'; 
+ ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2); 
+ canvas.dataset.textValue = text; 
+ } 
+ } catch (error) { 
+ console.error("  ⾃   動変換エラー   ", error); 
+ } finally { 
+ canvas.classList.remove('recognizing'); 
+ } 
+ } 
+ function clearAll() { 
+ playSound('erase'); 
+ document.querySelectorAll('#math-grid-wrapper canvas').forEach(canvas => 
+ clearSingleCanvas(canvas, false)); 
+ const msg = document.getElementById('status-msg'); 
+ msg.innerText = "1  のくらいからじゅんばんにけいさんしよう！   "; 
+ msg.style.color = "#2c3e50"; 
+ setTool('pen'); 
+ } 
+ function generateProblem() { 
+ playSound('click'); 
+ isSolvedCurrent = false; 
+ if (mixMode) { const dm = Math.random() < 0.5 ? 2 : 3; if (dm !== currentMode) { currentMode = dm; buildBoard(); } } 
+ let found = false; 
+ let n_hund = 0, n_tens, n_ones, n_mult; 
+ let a1, c10, a10, c100 = 0, a100 = 0; 
+ while (!found) { 
+ if (currentMode === 2) { 
+ n_tens = Math.floor(Math.random() * 4) + 1; 
+ n_ones = Math.floor(Math.random() * 8) + 2; 
+ n_mult = Math.floor(Math.random() * 8) + 2; 
+ a1 = (n_ones * n_mult) % 10; 
+ c10 = Math.floor((n_ones * n_mult) / 10); 
+ a10 = (n_tens * n_mult) + c10; 
+ if (mixMode ? (a10 <= 9) : (c10 > 0 && a10 <= 9)) found = true; 
+ } else { 
+ n_hund = Math.floor(Math.random() * 3) + 1; 
+ n_tens = Math.floor(Math.random() * 8) + 2; 
+ n_ones = Math.floor(Math.random() * 8) + 2; 
+ n_mult = Math.floor(Math.random() * 4) + 2; 
+ a1 = (n_ones * n_mult) % 10; 
+ c10 = Math.floor((n_ones * n_mult) / 10); 
+ let a10_temp = (n_tens * n_mult) + c10; 
+ a10 = a10_temp % 10; 
+ c100 = Math.floor(a10_temp / 10); 
+ a100 = (n_hund * n_mult) + c100; 
+ if (mixMode ? (a100 <= 9) : (c10 > 0 && c100 > 0 && a100 <= 9)) found = true; 
+ } 
+ } 
+ currentProblem = { n_hund, n_tens, n_ones, n_mult, a1, c10, a10, c100, a100 }; 
+ document.getElementById('n-ones').innerText = n_ones; 
+ document.getElementById('n-tens').innerText = n_tens; 
+ document.getElementById('n-mult').innerText = n_mult; 
+ if (currentMode === 3) document.getElementById('n-hund').innerText = n_hund; 
+ document.querySelectorAll('#math-grid-wrapper canvas').forEach(canvas => 
+ clearSingleCanvas(canvas, false)); 
+ const msg = document.getElementById('status-msg'); 
+ msg.innerText = "1  のくらいからじゅんばんにけいさんしよう！   "; 
+ msg.style.color = "#2c3e50"; 
+ setTool('pen'); 
+ } 
+ async function recognizeText(canvasId, correctNum) { 
+ const canvas = document.getElementById(canvasId); 
+ if (!canvas) return ""; 
+ if (canvas.dataset.textValue) return canvas.dataset.textValue; 
+ if (!hasInk(canvas)) return ""; 
+ let text = await runOCR(canvas); 
+ if (text.length > 0) text = text[0]; 
+ // 修正 (2026-11-25): くり上がりマスが空欄でも正解扱いにするフォールバックは削除。空欄は未記入として扱う。 
+ return text; 
+ } 
+ function updateScoreUI() { 
+ const filled = Math.min(totalStars % 5 === 0 && totalStars > 0 ? 5 : totalStars % 5, 5); 
+ const starsStr = ' ⭐ '.repeat(filled) + ' ☆ '.repeat(5 - filled); 
+ document.getElementById('stars-display').innerText = starsStr; 
+ document.getElementById('streak-badge').innerText = `${streakCount}  もんれんぞ  く！   `; 
+ } 
+ async function checkAnswer() { 
+ const statusMsg = document.getElementById('status-msg'); 
+ const checkBtn = document.getElementById('check-btn'); 
+ if (!isWorkerReady) { 
+ statusMsg.style.color = "#e67e22"; 
+ statusMsg.innerText = ocrFailed ? "⚠️ AIがまだよみこめていないよ。Wi-Fiをかくにんして、ページをもういちどよみこんでね" : "🤖 AIがじゅんびちゅうです。もうちょっとまってね！"; 
+ return; 
+ } 
+ statusMsg.style.color = "#2c3e50"; 
+ statusMsg.innerText = " 🤖  AI  せんせいがチェックちゅう ...  "; 
+ checkBtn.disabled = true; 
+ try { 
+ let ans1Txt = await recognizeText('ans1', currentProblem.a1); 
+ if (ans1Txt !== String(currentProblem.a1)) { 
+ playSound('hint'); 
+ streakCount = 0; 
+ updateScoreUI(); 
+ statusMsg.style.color = "#e74c3c"; 
+ statusMsg.innerText = ` 🤔  まずは  1  のくらい   （   ${currentProblem.n_ones} × ${currentProblem.n_mult}  ）   をたしかめよう！   `; 
+ return; 
+ } 
+ let carry10Txt = currentProblem.c10 === 0 ? '' : await recognizeText('carry10', currentProblem.c10); 
+ if (currentProblem.c10 > 0 && carry10Txt !== String(currentProblem.c10)) { 
+ playSound('hint'); 
+ streakCount = 0; 
+ updateScoreUI(); 
+ statusMsg.style.color = "#e74c3c"; 
+ statusMsg.innerText = " 🤔  1  のくらいのけいさんでくり上がったすうじ   （ピンクのわく）   をかいたかな？   ";
+ return; 
+ } 
+ let ans10Txt = await recognizeText('ans10', currentProblem.a10); 
+ if (ans10Txt !== String(currentProblem.a10)) { 
+ playSound('hint'); 
+ streakCount = 0; 
+ updateScoreUI(); 
+ statusMsg.style.color = "#e74c3c"; 
+ statusMsg.innerText = ` 🤔  10  のくらい   （   ${currentProblem.n_tens} × ${currentProblem.n_mult} ＋  くり上がり）   をたしかめよう！   `; 
+ return; 
+ } 
+ if (currentMode === 3) { 
+ let carry100Txt = currentProblem.c100 === 0 ? '' : await recognizeText('carry100', currentProblem.c100); 
+ if (currentProblem.c100 > 0 && carry100Txt !== String(currentProblem.c100)) { 
+ playSound('hint'); 
+ streakCount = 0; 
+ updateScoreUI(); 
+ statusMsg.style.color = "#e74c3c"; 
+ statusMsg.innerText = " 🤔  10  のくらいのけいさんでくり上がったすうじ（ピンクのわく）   をたしかめよう！   ";
+ return; 
+ } 
+ let ans100Txt = await recognizeText('ans100', currentProblem.a100); 
+ if (ans100Txt !== String(currentProblem.a100)) { 
+ playSound('hint'); 
+ streakCount = 0; 
+ updateScoreUI(); 
+ statusMsg.style.color = "#e74c3c"; 
+ statusMsg.innerText = ` 🤔  100  のくらい   （   ${currentProblem.n_hund} × ${currentProblem.n_mult} ＋  くり上がり）   をたしかめよう！   `; 
+ return; 
+ } 
+ } 
+ playSound('correct'); 
+ launchConfetti(); 
+ if (!isSolvedCurrent) { 
+ streakCount++; 
+ totalStars++; 
+ isSolvedCurrent = true; 
+ updateScoreUI(); 
+ } 
+ statusMsg.style.color = "#10ac84"; 
+ statusMsg.innerText = streakCount >= 3 
+ ? ` 🎉  だいせいかい！  ${streakCount}  もんれんぞくクリアすごい！！   ` 
+ : " 🎉  だいせいかい！くり上がりもばっちりだね！   "; 
+ } catch (error) { 
+ console.error(error); 
+ statusMsg.innerText = "  エラーがおきました。もういちどおしてね。   "; 
+ } finally { 
+ checkBtn.disabled = false; 
+ } 
+ } 
+ function launchConfetti() { 
+ const canvas = document.getElementById('confetti-canvas'); 
+ const ctx = canvas.getContext('2d'); 
+ canvas.width = window.innerWidth; 
+ canvas.height = window.innerHeight; 
+ const colors = ['#ff6b6b', '#4ecdc4', '#ffe66d', '#a29bfe', '#ff9f43', '#1dd1a1']; 
+ const pieces = Array.from({ length: 70 }, () => ({ 
+ x: Math.random() * canvas.width, 
+ y: Math.random() * -canvas.height * 0.5, 
+ w: Math.random() * 10 + 6, 
+ h: Math.random() * 6 + 4, 
+ color: colors[Math.floor(Math.random() * colors.length)], 
+ vy: Math.random() * 4 + 3, 
+ vx: Math.random() * 4 - 2, 
+ angle: Math.random() * 360, 
+ spin: Math.random() * 10 - 5 
+ })); 
+ let frame = 0; 
+ function animate() { 
+ ctx.clearRect(0, 0, canvas.width, canvas.height); 
+ pieces.forEach(p => { 
+ p.y += p.vy; 
+ p.x += p.vx; 
+ p.angle += p.spin; 
+ ctx.save(); 
+ ctx.translate(p.x, p.y); 
+ ctx.rotate((p.angle * Math.PI) / 180); 
+ ctx.fillStyle = p.color; 
+ ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); 
+ ctx.restore(); 
+ }); 
+ frame++; 
+ if (frame < 90) requestAnimationFrame(animate); 
+ else ctx.clearRect(0, 0, canvas.width, canvas.height); 
+ } 
+ animate(); 
+ } 
+ </script> 
+ </body> 
+ </html>
